@@ -452,3 +452,72 @@ input[type="checkbox"] {
 .image-overlay.active {
   display: block;
 }
+
+/* Filter section */
+#filterSection {
+  margin-bottom: 12px;
+}
+
+.filter-group {
+  margin-bottom: 8px;
+}
+
+.filter-group > label {
+  display: block;
+  font-size: 0.85em;
+  color: #9cdcfe;
+  margin-bottom: 4px;
+}
+
+#filepathFilter,
+#keywordInput {
+  width: 100%;
+  box-sizing: border-box;
+  background: #2d2d2d;
+  border: 1px solid #444;
+  color: #d4d4d4;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+#filepathFilter:focus,
+#keywordInput:focus {
+  outline: none;
+  border-color: #1697e2;
+}
+
+#keywordBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.keyword-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #1e3a4f;
+  border: 1px solid #1697e2;
+  color: #9cdcfe;
+  border-radius: 12px;
+  padding: 2px 8px;
+  font-size: 0.8em;
+}
+
+.badge-remove {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  font-size: 0.75em;
+  line-height: 1;
+}
+
+mark.match-highlight {
+  background-color: #4a3800;
+  color: #fabb00;
+  border-radius: 2px;
+  padding: 0 1px;
+}
