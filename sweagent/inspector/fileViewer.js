@@ -153,6 +153,17 @@ function applyFilters() {
 
 // ── Filter persistence ───────────────────────────────────────────────────────
 
+function loadCollapsedState() {
+  try { return JSON.parse(localStorage.getItem("swe_strategy_collapsed") || "{}"); }
+  catch { return {}; }
+}
+
+function saveCollapsedState(strategyName, collapsed) {
+  const state = loadCollapsedState();
+  state[strategyName] = collapsed;
+  localStorage.setItem("swe_strategy_collapsed", JSON.stringify(state));
+}
+
 function saveFiltersToStorage() {
   localStorage.setItem("swe_filter_filepath", document.getElementById("filepathFilter").value);
   localStorage.setItem("swe_filter_keywords", JSON.stringify(keywords));
@@ -192,19 +203,35 @@ function renderStrategyBlocks() {
   strategyBlockMap = {};
   const container = document.getElementById("strategiesContainer");
   container.innerHTML = "";
+  const collapsedState = loadCollapsedState();
 
   strategiesData.forEach((stratEntry) => {
     const block = document.createElement("div");
     block.className = "strategy-block";
+    const isCollapsed = !!collapsedState[stratEntry.strategy];
+    if (isCollapsed) block.classList.add("collapsed");
 
     const title = document.createElement("h3");
     title.className = "strategy-title";
+
+    const chevron = document.createElement("span");
+    chevron.className = "strategy-chevron";
+    chevron.textContent = isCollapsed ? "▶" : "▼";
+    title.appendChild(chevron);
+
     const titleText = document.createElement("span");
     titleText.textContent = stratEntry.strategy;
     title.appendChild(titleText);
+
     const stratCountEl = document.createElement("span");
     stratCountEl.className = "strategy-count";
     title.appendChild(stratCountEl);
+
+    title.onclick = () => {
+      const nowCollapsed = block.classList.toggle("collapsed");
+      chevron.textContent = nowCollapsed ? "▶" : "▼";
+      saveCollapsedState(stratEntry.strategy, nowCollapsed);
+    };
     block.appendChild(title);
 
     const dirEntries = [];

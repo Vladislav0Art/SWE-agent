@@ -543,6 +543,24 @@ mark.match-highlight {
   font-size: 1.1em;
   border-bottom: 1px solid #333;
   padding-bottom: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.strategy-chevron {
+  margin-right: 6px;
+  font-size: 0.85em;
+  color: #888;
+}
+
+.strategy-block.collapsed .dir-block,
+.strategy-block.collapsed .strategy-content {
+  display: none;
+}
+
+.strategy-block.collapsed .strategy-title {
+  margin-bottom: 0;
+  border-bottom-color: transparent;
 }
 
 .dir-block {
