@@ -218,17 +218,57 @@ def get_status(traj_path) -> str:
         return f"❌ {exit_status_str}"
 
 
+def load_directories_config(yaml_path: str) -> list[dict]:
+    """Load strategy/directory definitions from YAML config.
+
+    Returns list of {"strategy": str, "directories": [str, ...]} dicts.
+    """
+    with open(yaml_path) as f:
+        cfg = yaml.safe_load(f)
+    return cfg["entries"]
+
+
+def build_dir_registry(entries: list[dict]) -> list[str]:
+    """Build a flat, deduplicated list of absolute directory paths."""
+    registry: list[str] = []
+    for entry in entries:
+        for d in entry["directories"]:
+            abs_d = str(Path(d).resolve())
+            if abs_d not in registry:
+                registry.append(abs_d)
+    return registry
+
+
+def build_strategies_data(entries: list[dict], dir_registry: list[str], gold_patches: dict, test_patches: dict) -> list[dict]:
+    """Pre-compute strategy structure with file statuses for the /strategies endpoint."""
+    result = []
+    for entry in entries:
+        strategy_entry: dict[str, Any] = {"strategy": entry["strategy"], "entries": []}
+        for d in entry["directories"]:
+            abs_d = str(Path(d).resolve())
+            dir_idx = dir_registry.index(abs_d)
+            files = sorted(
+                (str(f.relative_to(abs_d)) + "    " + get_status(f) for f in Path(abs_d).glob("**/*.traj")),
+                reverse=True,
+            )
+            strategy_entry["entries"].append({
+                "dir": abs_d,
+                "dir_idx": dir_idx,
+                "files": files,
+            })
+        result.append(strategy_entry)
+    return result
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     file_mod_times = {}  # Dictionary to keep track of file modification times
 
     def __init__(self, *args, **kwargs):
-        self.gold_patches = {}
-        self.test_patches = {}
-        if "gold_patches" in kwargs:
-            self.gold_patches = kwargs.pop("gold_patches")
-        if "test_patches" in kwargs:
-            self.test_patches = kwargs.pop("test_patches")
-        self.traj_dir = kwargs.pop("directory", ".")  # Extract directory
+        self.gold_patches = kwargs.pop("gold_patches", {})
+        self.test_patches = kwargs.pop("test_patches", {})
+        self.traj_dir = kwargs.pop("directory", ".")
+        self.dir_registry: list[str] = kwargs.pop("dir_registry", [])
+        self.strategies_data: list[dict] = kwargs.pop("strategies_data", [])
         super().__init__(*args, **kwargs)
 
     def serve_directory_info(self):
@@ -251,14 +291,42 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except FileNotFoundError:
             self.send_error(404, f"File {file_path} not found")
 
+    def serve_file_content_absolute(self, abs_path: Path):
+        try:
+            content = load_content(abs_path, self.gold_patches, self.test_patches)
+            self.send_response(200)
+            self.send_header("Content-type", "text/plain")
+            self.end_headers()
+            self.wfile.write(json.dumps(content).encode())
+        except FileNotFoundError:
+            self.send_error(404, f"File not found: {abs_path}")
+
+    def serve_strategies(self):
+        self.send_response(200)
+        self.send_header("Content-type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(self.strategies_data).encode())
+
     def do_GET(self):
         if self.path == "/directory_info":
             self.serve_directory_info()
+        elif self.path == "/strategies":
+            if self.dir_registry:
+                self.serve_strategies()
+            else:
+                self.send_error(404, "Not in multi-directory mode")
         elif self.path.startswith("/files"):
             self.handle_files_request()
         elif self.path.startswith("/trajectory/"):
-            file_path = self.path[len("/trajectory/") :]
-            self.serve_file_content(file_path)
+            path_part = self.path[len("/trajectory/"):]
+            if self.dir_registry:
+                idx_str, rel_path = path_part.split("/", 1)
+                base_dir = self.dir_registry[int(idx_str)]
+                # rel_path may be URL-encoded
+                from urllib.parse import unquote
+                self.serve_file_content_absolute(Path(base_dir) / unquote(rel_path))
+            else:
+                self.serve_file_content(path_part)
         elif self.path.startswith("/check_update"):
             self.check_for_updates()
         else:
@@ -279,12 +347,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(json.dumps(files).encode())
 
     def check_for_updates(self):
-        current_mod_times = {str(file): file.stat().st_mtime for file in Path(self.traj_dir).glob("**/*.traj")}
+        dirs = self.dir_registry if self.dir_registry else [self.traj_dir]
+        current_mod_times = {str(f): f.stat().st_mtime for d in dirs for f in Path(d).glob("**/*.traj")}
         if current_mod_times != Handler.file_mod_times:
             Handler.file_mod_times = current_mod_times
-            self.send_response(200)  # Send response that there's an update
+            self.send_response(200)
         else:
-            self.send_response(204)  # Send no content response if no update
+            self.send_response(204)
         self.end_headers()
 
     def end_headers(self):
@@ -292,7 +361,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-def main(data_path, directory, port):
+def main(data_path, directory, port, directories=None):
     data = []
     if data_path is not None:
         if data_path.endswith(".jsonl"):
@@ -300,7 +369,7 @@ def main(data_path, directory, port):
         elif data_path.endswith(".json"):
             with open(data_path) as f:
                 data = json.load(f)
-    elif "args.yaml" in os.listdir(directory):
+    elif directories is None and "args.yaml" in os.listdir(directory):
         with open(Path(directory) / "args.yaml") as file:
             args = yaml.safe_load(file)
         if "environment" in args and "data_path" in args["environment"]:
@@ -312,12 +381,27 @@ def main(data_path, directory, port):
     gold_patches = {d["instance_id"]: d["patch"] if "patch" in d else None for d in data}
     test_patches = {d["instance_id"]: d["test_patch"] if "test_patch" in d else None for d in data}
 
-    handler_with_directory = partial(
-        Handler,
-        directory=directory,
-        gold_patches=gold_patches,
-        test_patches=test_patches,
-    )
+    if directories:
+        entries = load_directories_config(directories)
+        dir_registry = build_dir_registry(entries)
+        print("Building strategy file index (reading trajectory statuses)…")
+        strategies_data = build_strategies_data(entries, dir_registry, gold_patches, test_patches)
+        handler_with_directory = partial(
+            Handler,
+            directory=".",
+            dir_registry=dir_registry,
+            strategies_data=strategies_data,
+            gold_patches=gold_patches,
+            test_patches=test_patches,
+        )
+    else:
+        handler_with_directory = partial(
+            Handler,
+            directory=directory,
+            gold_patches=gold_patches,
+            test_patches=test_patches,
+        )
+
     try:
         with socketserver.TCPServer(("", port), handler_with_directory) as httpd:
             print(f"Serving at http://localhost:{port}")
@@ -337,6 +421,12 @@ def get_parser():
         help="Path to dataset that was used for the trajectories. Necessary to display gold patches.",
     )
     parser.add_argument("--directory", type=str, help="Directory to serve", default=os.getcwd(), nargs="?")
+    parser.add_argument(
+        "--directories",
+        type=str,
+        default=None,
+        help="YAML config with strategy/directory definitions for multi-strategy mode.",
+    )
     parser.add_argument("--port", type=int, help="Port to serve", default=8000)
     return parser
 
@@ -344,8 +434,11 @@ def get_parser():
 def run_from_cli(args: list[str] | None = None):
     # Hack to make sure all the templates and all are found
     parsed_args = get_parser().parse_args(args)
-    # convert directory, relative to the absolute path
-    parsed_args.directory = str(Path(parsed_args.directory).resolve().absolute())
+    if parsed_args.directories:
+        parsed_args.directories = str(Path(parsed_args.directories).resolve().absolute())
+    else:
+        # convert directory, relative to the absolute path
+        parsed_args.directory = str(Path(parsed_args.directory).resolve().absolute())
     os.chdir(Path(__file__).parent)
     main(**vars(parsed_args))
 

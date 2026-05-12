@@ -453,6 +453,12 @@ input[type="checkbox"] {
   display: block;
 }
 
+#fileCount {
+  font-size: 0.8em;
+  color: #888;
+  margin-bottom: 6px;
+}
+
 /* Filter section */
 #filterSection {
   margin-bottom: 12px;
@@ -520,4 +526,81 @@ mark.match-highlight {
   color: #fabb00;
   border-radius: 2px;
   padding: 0 1px;
+}
+
+/* Multi-strategy blocks */
+.strategy-block {
+  border: 2px solid #1697e2;
+  border-radius: 8px;
+  margin-bottom: 20px;
+  padding: 12px;
+  background: #1e1e1e;
+}
+
+.strategy-title {
+  color: #9cdcfe;
+  margin: 0 0 10px 0;
+  font-size: 1.1em;
+  border-bottom: 1px solid #333;
+  padding-bottom: 6px;
+}
+
+.dir-block {
+  margin-bottom: 10px;
+}
+
+.dir-label {
+  font-size: 0.75em;
+  color: #888;
+  margin-bottom: 4px;
+  font-family: monospace;
+  word-break: break-all;
+}
+
+.dir-file-list {
+  list-style-type: none;
+  padding: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+  margin: 0;
+  background-color: #252526;
+  border: 2px solid #333;
+  border-radius: 6px;
+}
+
+.dir-file-list li {
+  cursor: pointer;
+  padding: 8px 10px;
+  background-color: #2d2d2d;
+  margin-bottom: 4px;
+  border: 2px solid #454545;
+  border-radius: 5px;
+  color: #d4d4d4;
+  transition: background-color 0.2s;
+}
+
+.dir-file-list li:hover {
+  background-color: #3e3e3e;
+}
+
+.dir-file-list li.selected {
+  border-color: #fabb00;
+}
+
+.strategy-content {
+  margin-top: 10px;
+  min-height: 40px;
+}
+
+.no-selection {
+  color: #555;
+  font-style: italic;
+}
+
+.strategy-count,
+.dir-count {
+  font-size: 0.8em;
+  color: #888;
+  font-weight: normal;
+  margin-left: 8px;
 }
