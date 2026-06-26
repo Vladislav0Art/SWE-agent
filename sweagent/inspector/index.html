@@ -10,12 +10,27 @@
 <body>
     <div class="container">
         <h1>Trajectory File Viewer</h1>
+        <div id="filterSection">
+            <div class="filter-group">
+                <label for="filepathFilter">Filter by filepath:</label>
+                <input type="text" id="filepathFilter" placeholder="e.g. gpt5.4__java_s0_original" />
+            </div>
+            <div class="filter-group">
+                <label>Keywords (all must match):</label>
+                <div id="keywordBadges"></div>
+                <div class="keyword-input-row">
+                    <input type="text" id="keywordInput" placeholder="Add keyword and press Enter..." />
+                </div>
+            </div>
+        </div>
         <h3 id="directoryInfo"></h3>
+        <div id="fileCount"></div>
         <ul id="fileList"></ul>
+        <div id="strategiesContainer" style="display:none"></div>
         <label style="margin-right: 20px;">
             <input type="checkbox" id="showDemos" onchange="refreshCurrentFile()"> Show demonstrations
         </label>
-        <h2>Conversation History</h2>
+        <h2 id="conversationHeader">Conversation History</h2>
         <div id="fileContent" class="trajectory-container">No file selected.</div>
         <div class="button-container">
             <button id="refreshButton" onclick="refreshCurrentFile()">Refresh Current File</button>

@@ -1,6 +1,14 @@
 let currentFileName = null;
 let trajectoryDirectory = "";
 let timeoutIds = [];
+let allFiles = [];
+let keywords = [];
+
+// Multi-directory mode state
+let multiDirMode = false;
+let strategiesData = [];
+let activeFiles = {};      // { [strategyName]: { fileName, dirIdx } | null }
+let strategyBlockMap = {}; // { [strategyName]: { dirEntries: [{ dirIdx, ul, files }], contentEl } }
 
 function getBaseUrl() {
   const protocol = window.location.protocol;
@@ -20,16 +28,304 @@ function fetchFiles() {
   fetch(`${baseUrl}/files`)
     .then((response) => response.json())
     .then((files) => {
-      const fileList = document.getElementById("fileList");
-      fileList.innerHTML = "";
-      files.forEach((file) => {
-        const fileElement = document.createElement("li");
-        fileElement.textContent = file;
-        fileElement.onclick = () => viewFile(file.split(" ")[0]);
-        fileList.appendChild(fileElement);
-      });
+      allFiles = files;
+      applyFilters();
     });
 }
+
+function highlightMatches(text, patterns) {
+  const active = patterns.filter(Boolean);
+  if (!active.length) return document.createTextNode(text);
+
+  const lower = text.toLowerCase();
+  const ranges = [];
+  for (const p of active) {
+    const pl = p.toLowerCase();
+    let i = 0;
+    while ((i = lower.indexOf(pl, i)) !== -1) {
+      ranges.push([i, i + pl.length]);
+      i += pl.length;
+    }
+  }
+  if (!ranges.length) return document.createTextNode(text);
+
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged = [ranges[0]];
+  for (let i = 1; i < ranges.length; i++) {
+    const last = merged[merged.length - 1];
+    if (ranges[i][0] <= last[1]) last[1] = Math.max(last[1], ranges[i][1]);
+    else merged.push(ranges[i]);
+  }
+
+  const frag = document.createDocumentFragment();
+  let pos = 0;
+  for (const [start, end] of merged) {
+    if (pos < start) frag.appendChild(document.createTextNode(text.slice(pos, start)));
+    const mark = document.createElement("mark");
+    mark.className = "match-highlight";
+    mark.textContent = text.slice(start, end);
+    frag.appendChild(mark);
+    pos = end;
+  }
+  if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
+  return frag;
+}
+
+// ── Single-directory filter ──────────────────────────────────────────────────
+
+function applyFiltersSingle() {
+  const filepathVal = document.getElementById("filepathFilter").value.toLowerCase();
+  const fileList = document.getElementById("fileList");
+  fileList.innerHTML = "";
+
+  const filtered = allFiles.filter((file) => {
+    const text = file.toLowerCase();
+    if (filepathVal && !text.includes(filepathVal)) return false;
+    return keywords.every((kw) => text.includes(kw.toLowerCase()));
+  });
+
+  document.getElementById("fileCount").textContent =
+    `Showing ${filtered.length} of ${allFiles.length} entries`;
+
+  const activePatterns = [filepathVal, ...keywords];
+
+  filtered.forEach((file) => {
+    const li = document.createElement("li");
+    li.appendChild(highlightMatches(file, activePatterns));
+    const filePath = file.split("    ")[0].trim();
+    li.onclick = () => viewFile(filePath);
+    if (currentFileName && filePath === currentFileName) {
+      li.classList.add("selected");
+    }
+    fileList.appendChild(li);
+  });
+}
+
+// ── Multi-directory filter ───────────────────────────────────────────────────
+
+function applyFiltersMulti() {
+  const filepathVal = document.getElementById("filepathFilter").value.toLowerCase();
+  const activePatterns = [filepathVal, ...keywords];
+  let total = 0, shown = 0;
+
+  Object.entries(strategyBlockMap).forEach(([strategyName, { dirEntries, countEl: stratCountEl }]) => {
+    let stratShown = 0, stratTotal = 0;
+
+    dirEntries.forEach(({ dirIdx, ul, files, countEl: dirCountEl }) => {
+      let dirShown = 0;
+      ul.innerHTML = "";
+
+      files.forEach((file) => {
+        stratTotal++;
+        const text = file.toLowerCase();
+        if (filepathVal && !text.includes(filepathVal)) return;
+        if (!keywords.every((kw) => text.includes(kw.toLowerCase()))) return;
+        stratShown++;
+        dirShown++;
+
+        const li = document.createElement("li");
+        li.appendChild(highlightMatches(file, activePatterns));
+        const filePath = file.split("    ")[0].trim();
+        li.onclick = () => viewFileForStrategy(filePath, dirIdx, strategyName);
+        const af = activeFiles[strategyName];
+        if (af && af.fileName === filePath && af.dirIdx === dirIdx) {
+          li.classList.add("selected");
+        }
+        ul.appendChild(li);
+      });
+
+      dirCountEl.textContent = ` (${dirShown} / ${files.length})`;
+    });
+
+    stratCountEl.textContent = ` (${stratShown} / ${stratTotal})`;
+    total += stratTotal;
+    shown += stratShown;
+  });
+
+  document.getElementById("fileCount").textContent =
+    `Showing ${shown} of ${total} entries`;
+}
+
+function applyFilters() {
+  if (multiDirMode) applyFiltersMulti();
+  else applyFiltersSingle();
+}
+
+// ── Filter persistence ───────────────────────────────────────────────────────
+
+function loadCollapsedState() {
+  try { return JSON.parse(localStorage.getItem("swe_strategy_collapsed") || "{}"); }
+  catch { return {}; }
+}
+
+function saveCollapsedState(strategyName, collapsed) {
+  const state = loadCollapsedState();
+  state[strategyName] = collapsed;
+  localStorage.setItem("swe_strategy_collapsed", JSON.stringify(state));
+}
+
+function saveFiltersToStorage() {
+  localStorage.setItem("swe_filter_filepath", document.getElementById("filepathFilter").value);
+  localStorage.setItem("swe_filter_keywords", JSON.stringify(keywords));
+}
+
+function addKeyword(kw) {
+  kw = kw.trim();
+  if (!kw || keywords.includes(kw)) return;
+  keywords.push(kw);
+  saveFiltersToStorage();
+
+  const badge = document.createElement("span");
+  badge.className = "keyword-badge";
+
+  const kwText = document.createTextNode(kw + " ");
+  badge.appendChild(kwText);
+
+  const removeBtn = document.createElement("button");
+  removeBtn.className = "badge-remove";
+  removeBtn.title = "Remove";
+  removeBtn.textContent = "x";
+  removeBtn.onclick = () => {
+    keywords = keywords.filter((k) => k !== kw);
+    saveFiltersToStorage();
+    badge.remove();
+    applyFilters();
+  };
+  badge.appendChild(removeBtn);
+
+  document.getElementById("keywordBadges").appendChild(badge);
+  applyFilters();
+}
+
+// ── Multi-strategy rendering ─────────────────────────────────────────────────
+
+function renderStrategyBlocks() {
+  strategyBlockMap = {};
+  const container = document.getElementById("strategiesContainer");
+  container.innerHTML = "";
+  const collapsedState = loadCollapsedState();
+
+  strategiesData.forEach((stratEntry) => {
+    const block = document.createElement("div");
+    block.className = "strategy-block";
+    const isCollapsed = !!collapsedState[stratEntry.strategy];
+    if (isCollapsed) block.classList.add("collapsed");
+
+    const title = document.createElement("h3");
+    title.className = "strategy-title";
+
+    const chevron = document.createElement("span");
+    chevron.className = "strategy-chevron";
+    chevron.textContent = isCollapsed ? "▶" : "▼";
+    title.appendChild(chevron);
+
+    const titleText = document.createElement("span");
+    titleText.textContent = stratEntry.strategy;
+    title.appendChild(titleText);
+
+    const stratCountEl = document.createElement("span");
+    stratCountEl.className = "strategy-count";
+    title.appendChild(stratCountEl);
+
+    title.onclick = () => {
+      const nowCollapsed = block.classList.toggle("collapsed");
+      chevron.textContent = nowCollapsed ? "▶" : "▼";
+      saveCollapsedState(stratEntry.strategy, nowCollapsed);
+    };
+    block.appendChild(title);
+
+    const dirEntries = [];
+    stratEntry.entries.forEach((dirEntry) => {
+      const dirBlock = document.createElement("div");
+      dirBlock.className = "dir-block";
+
+      const label = document.createElement("div");
+      label.className = "dir-label";
+      const labelText = document.createElement("span");
+      labelText.textContent = dirEntry.dir;
+      label.appendChild(labelText);
+      const dirCountEl = document.createElement("span");
+      dirCountEl.className = "dir-count";
+      label.appendChild(dirCountEl);
+      dirBlock.appendChild(label);
+
+      const ul = document.createElement("ul");
+      ul.className = "dir-file-list";
+      dirBlock.appendChild(ul);
+      block.appendChild(dirBlock);
+
+      dirEntries.push({ dirIdx: dirEntry.dir_idx, ul, files: dirEntry.files, countEl: dirCountEl });
+    });
+
+    const contentDiv = document.createElement("div");
+    contentDiv.className = "strategy-content trajectory-container";
+    contentDiv.innerHTML = "<em class='no-selection'>No file selected.</em>";
+    block.appendChild(contentDiv);
+
+    container.appendChild(block);
+    strategyBlockMap[stratEntry.strategy] = { dirEntries, contentEl: contentDiv, countEl: stratCountEl };
+  });
+}
+
+function viewFileForStrategy(fileName, dirIdx, strategyName) {
+  const { contentEl } = strategyBlockMap[strategyName];
+  const af = activeFiles[strategyName];
+
+  // Toggle off if same entry clicked again
+  if (af && af.fileName === fileName && af.dirIdx === dirIdx) {
+    activeFiles[strategyName] = null;
+    contentEl.innerHTML = "<em class='no-selection'>No file selected.</em>";
+    applyFilters();
+    return;
+  }
+
+  activeFiles[strategyName] = { fileName, dirIdx };
+  applyFilters();
+
+  const safeId = strategyName.replace(/\W/g, "_");
+  fetch(`${getBaseUrl()}/trajectory/${dirIdx}/${encodeURIComponent(fileName)}`)
+    .then((r) => { if (!r.ok) throw new Error("Not ok"); return r.json(); })
+    .then((content) => {
+      contentEl.innerHTML = "";
+      if (content.trajectory && Array.isArray(content.trajectory)) {
+        content.trajectory.forEach((item, index) => {
+          const id = `${safeId}_${index}`;
+          contentEl.innerHTML += createTrajectoryItem(item, id);
+          contentEl.querySelector(`#trajectoryItem${id}`)
+            ?.querySelectorAll("pre code")
+            .forEach((b) => hljs.highlightElement(b));
+        });
+        initializeImageHandlers();
+      } else {
+        contentEl.textContent = "No trajectory content found.";
+      }
+    })
+    .catch((err) => { contentEl.textContent = "Error loading: " + err; });
+}
+
+// ── Mode detection ───────────────────────────────────────────────────────────
+
+function initMode() {
+  fetch(`${getBaseUrl()}/strategies`)
+    .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
+    .then((data) => {
+      multiDirMode = true;
+      strategiesData = data;
+      document.getElementById("fileList").style.display = "none";
+      document.getElementById("conversationHeader").style.display = "none";
+      document.getElementById("fileContent").style.display = "none";
+      document.getElementById("strategiesContainer").style.display = "block";
+      renderStrategyBlocks();
+      applyFilters();
+      fetchDirectoryInfo();
+    })
+    .catch(() => {
+      fetchFiles();
+      fetchDirectoryInfo();
+    });
+}
+
+// ── Trajectory item rendering ────────────────────────────────────────────────
 
 function createTrajectoryItem(item, index) {
   const elementId = `trajectoryItem${index}`;
@@ -213,13 +509,14 @@ ${escapeHtml(item.action)}</code></pre>
     `;
 }
 
+// ── Single-directory file view ───────────────────────────────────────────────
+
 function viewFile(fileName) {
   currentFileName = fileName;
   timeoutIds.forEach((timeoutId) => clearTimeout(timeoutId));
   timeoutIds = [];
 
   const baseUrl = getBaseUrl();
-  const showDemos = document.getElementById("showDemos").checked;
 
   fetch(`${baseUrl}/trajectory/${fileName}`)
     .then((response) => {
@@ -323,7 +620,11 @@ function initializeImageHandlers() {
 }
 
 function refreshCurrentFile() {
-  if (currentFileName) {
+  if (multiDirMode) {
+    Object.entries(activeFiles).forEach(([strategy, af]) => {
+      if (af) viewFileForStrategy(af.fileName, af.dirIdx, strategy);
+    });
+  } else if (currentFileName) {
     const currentScrollPosition =
       document.documentElement.scrollTop || document.body.scrollTop;
     viewFile(currentFileName.split(" ")[0]);
@@ -334,6 +635,11 @@ function refreshCurrentFile() {
 }
 
 function fetchDirectoryInfo() {
+  if (multiDirMode) {
+    document.title = "Trajectory Viewer: multi-strategy";
+    document.getElementById("directoryInfo").style.display = "none";
+    return;
+  }
   const baseUrl = getBaseUrl();
   fetch(`${baseUrl}/directory_info`)
     .then((response) => response.json())
@@ -349,6 +655,22 @@ function fetchDirectoryInfo() {
 }
 
 window.onload = function () {
-  fetchFiles();
-  fetchDirectoryInfo();
+  const savedFilepath = localStorage.getItem("swe_filter_filepath");
+  if (savedFilepath) document.getElementById("filepathFilter").value = savedFilepath;
+
+  const savedKeywords = localStorage.getItem("swe_filter_keywords");
+  if (savedKeywords) JSON.parse(savedKeywords).forEach(addKeyword);
+
+  initMode();
+
+  document.getElementById("filepathFilter").addEventListener("input", () => {
+    applyFilters();
+    saveFiltersToStorage();
+  });
+  document.getElementById("keywordInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      addKeyword(e.target.value);
+      e.target.value = "";
+    }
+  });
 };
